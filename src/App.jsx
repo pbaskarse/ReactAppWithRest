@@ -1,20 +1,24 @@
 import { useState, useEffect } from 'react';
 import './App.css';
 
+const API_BASE_URL = import.meta.env.PROD
+  ? 'https://crud-rest-api-ou0z.onrender.com'
+  : '';
+
 function App() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true); // Tracks initial session check
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [userData, setUserData] = useState(null);
 
   // Reusable function to fetch profile using the HttpOnly cookie
   const fetchProfile = async () => {
     try {
-      const response = await fetch('/api/auth/profile', {
+      const response = await fetch(`${API_BASE_URL}/api/auth/profile`, {
         method: 'GET',
-        credentials: 'include', // Ensures the auth_token cookie is sent
+        credentials: 'include',
       });
 
       if (response.ok) {
@@ -52,12 +56,12 @@ function App() {
     setLoading(true);
 
     try {
-      const response = await fetch('/api/auth/login', {
+      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        credentials: 'include', // Allows browser to save the Set-Cookie header
+        credentials: 'include',
         body: JSON.stringify({ username, password }),
       });
 
@@ -79,7 +83,7 @@ function App() {
   // 3. Call backend to delete the HttpOnly cookie
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', {
+      await fetch(`${API_BASE_URL}/api/auth/logout`, {
         method: 'POST',
         credentials: 'include',
       });
