@@ -1,5 +1,5 @@
 export const API_BASE_URL = import.meta.env.PROD
-  ? 'https://onrender.com'
+  ? 'https://crud-rest-api-ou0z.onrender.com'
   : '';
 
 /**
