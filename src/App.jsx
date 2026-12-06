@@ -1,43 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import './App.css';
 
-const API_BASE_URL = import.meta.env.PROD
-  ? 'https://crud-rest-api-ou0z.onrender.com'
-  : '';
-
-function App() {
+function LoginForm() {
+  const { login } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [userData, setUserData] = useState(null);
-
-  // Reusable function to fetch profile using the HttpOnly cookie
-  const fetchProfile = async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/profile`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-
-      if (response.ok) {
-        const profile = await response.json();
-        setUserData(profile);
-      } else {
-        setUserData(null);
-      }
-    } catch (err) {
-      setUserData(null);
-    } finally {
-      setCheckingAuth(false);
-    }
-  };
-
-  // 1. Check if user is already logged in when the app loads/refreshes
-  useEffect(() => {
-    fetchProfile();
-  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -54,25 +24,8 @@ function App() {
     }
 
     setLoading(true);
-
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({ username, password }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Invalid username or password.');
-      }
-
-      // 2. Fetch the profile data using the newly saved cookie
-      await fetchProfile();
+      await login(username, password);
     } catch (err) {
       setError(err.message || 'Unable to connect to the server.');
     } finally {
@@ -80,46 +33,6 @@ function App() {
     }
   };
 
-  // 3. Call backend to delete the HttpOnly cookie
-  const handleLogout = async () => {
-    try {
-      await fetch(`${API_BASE_URL}/api/auth/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } finally {
-      setUserData(null);
-      setUsername('');
-      setPassword('');
-    }
-  };
-
-  // Show a brief loading state while checking existing cookie on page refresh
-  if (checkingAuth) {
-    return (
-      <div className="login-container">
-        <div className="login-card">
-          <p>Checking session...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Logged-in Profile View
-  if (userData) {
-    return (
-      <div className="login-container">
-        <div className="login-card">
-          <h2>Welcome back, {userData.username}!</h2>
-          <p><strong>User ID:</strong> {userData.id}</p>
-          <p><strong>Role:</strong> {userData.role}</p>
-          <button onClick={handleLogout}>Log Out</button>
-        </div>
-      </div>
-    );
-  }
-
-  // Login Form View
   return (
     <div className="login-container">
       <form className="login-card" onSubmit={handleSubmit}>
@@ -159,4 +72,42 @@ function App() {
   );
 }
 
-export default App;
+function ProfileView() {
+  const { userData, logout } = useAuth();
+
+  return (
+    <div className="login-container">
+      <div className="login-card">
+        {/* Matches C# `Name = name` returned by /api/auth/profile */}
+        <h2>Welcome back, {userData.name}!</h2>
+        <p><strong>User ID:</strong> {userData.id}</p>
+        <p><strong>Role:</strong> {userData.role}</p>
+        <button onClick={logout}>Log Out</button>
+      </div>
+    </div>
+  );
+}
+
+function MainContent() {
+  const { userData, checkingAuth } = useAuth();
+
+  if (checkingAuth) {
+    return (
+      <div className="login-container">
+        <div className="login-card">
+          <p>Checking session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return userData ? <ProfileView /> : <LoginForm />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <MainContent />
+    </AuthProvider>
+  );
+}
