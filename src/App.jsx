@@ -1,13 +1,21 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import './App.css';
 
 function LoginForm() {
-  const { login } = useAuth();
+  const { login, sessionChecked } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // 1. Create a ref for the username <input> DOM element
+  const usernameInputRef = useRef(null);
+
+  // 2. Focus the username input automatically when LoginForm renders
+  useEffect(() => {
+    usernameInputRef.current?.focus();
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -15,6 +23,7 @@ function LoginForm() {
 
     if (!username || !password) {
       setError('Please enter both username and password.');
+      usernameInputRef.current?.focus(); // Move cursor back to input
       return;
     }
 
@@ -28,6 +37,7 @@ function LoginForm() {
       await login(username, password);
     } catch (err) {
       setError(err.message || 'Unable to connect to the server.');
+      usernameInputRef.current?.focus(); // Re-focus on failed login
     } finally {
       setLoading(false);
     }
@@ -37,12 +47,19 @@ function LoginForm() {
     <div className="login-container">
       <form className="login-card" onSubmit={handleSubmit}>
         <h2>Sign In</h2>
+        {/* Displays once hasFetchedProfile has run and finished */}
+        {sessionChecked && (
+          <p style={{ fontSize: '0.85rem', color: '#666' }}>
+            No active session found. Please log in.
+          </p>
+        )}
 
         {error && <div className="error-banner">{error}</div>}
 
         <div className="form-group">
           <label htmlFor="username">Username</label>
           <input
+            ref={usernameInputRef}
             id="username"
             type="text"
             placeholder="username"
@@ -79,7 +96,7 @@ function ProfileView() {
     <div className="login-container">
       <div className="login-card">
         {/* Matches C# `Name = name` returned by /api/auth/profile */}
-        <h2>Welcome back, {userData.name}!</h2>
+        <h2>Hello Mr., {userData.name}!</h2>
         <p><strong>User ID:</strong> {userData.id}</p>
         <p><strong>Role:</strong> {userData.role}</p>
         <button onClick={logout}>Log Out</button>

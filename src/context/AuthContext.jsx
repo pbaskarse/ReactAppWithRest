@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect,useRef } from 'react';
 
 const AuthContext = createContext(null);
 
@@ -9,7 +9,9 @@ const API_BASE_URL = import.meta.env.PROD
 export function AuthProvider({ children }) {
   const [userData, setUserData] = useState(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-
+  const [sessionChecked, setSessionChecked] = useState(false); // Triggers UI update
+ // Ref persists across renders without triggering re-renders
+  const hasFetchedProfile = useRef(false);
   // Fetch profile using the HttpOnly cookie
   const fetchProfile = async () => {
     try {
@@ -28,11 +30,15 @@ export function AuthProvider({ children }) {
       setUserData(null);
     } finally {
       setCheckingAuth(false);
+      setSessionChecked(true); // Tells React to re-render and show your UI
     }
   };
 
   // Check existing session on initial load/refresh
   useEffect(() => {
+    // Guard against duplicate execution in React StrictMode
+    if (hasFetchedProfile.current) return;
+    hasFetchedProfile.current = true;
     fetchProfile();
   }, []);
 
@@ -80,7 +86,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ userData, checkingAuth, login, logout, authFetch }}
+      value={{ userData, checkingAuth,sessionChecked, login, logout, authFetch }}
     >
       {children}
     </AuthContext.Provider>
