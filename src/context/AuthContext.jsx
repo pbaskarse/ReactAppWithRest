@@ -48,7 +48,7 @@ export function AuthProvider({ children }) {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      throw new Error(data.message || 'Invalid username or password.');
+      throw new Error(data.message || 'username or password are Invalid.');
     }
 
     await fetchProfile();
