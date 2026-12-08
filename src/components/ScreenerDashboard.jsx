@@ -1,5 +1,4 @@
-
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 
 const METRIC_OPTIONS = [
@@ -12,11 +11,14 @@ const METRIC_OPTIONS = [
   { value: 'CurrentPrice', label: 'Current Price (₹)' },
 ];
 
+const SECTORS = [
+  'ALL', 'General', 'Technology', 'IT', 'Financial Services', 'Banking',
+  'Energy', 'Consumer Defensive', 'FMCG', 'Healthcare', 'Pharma',
+  'Consumer Cyclical', 'Automobile', 'Basic Materials', 'Industrials',
+];
+
 const PRESET_SCREENS = [
-  {
-    name: 'All Stocks',
-    filters: [],
-  },
+  { name: 'All NSE Stocks', filters: [] },
   {
     name: 'High ROE & Low Debt',
     filters: [
@@ -33,101 +35,180 @@ const PRESET_SCREENS = [
   },
 ];
 
-const formatNumber = (value) => {
-  if (value === null || value === undefined || value === '') {
-    return '—';
-  }
+const PAGE_SIZE = 25;
 
+function formatNumber(value, maximumFractionDigits = 2) {
+  if (value === null || value === undefined || value === '') return '—';
   const number = Number(value);
-
   return Number.isFinite(number)
-    ? number.toLocaleString('en-IN')
+    ? number.toLocaleString('en-IN', { maximumFractionDigits })
     : '—';
-};
+}
+
+async function readError(response, fallback) {
+  try {
+    const data = await response.json();
+    return data?.message || data?.title || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export default function ScreenerDashboard() {
   const { authFetch } = useAuth();
 
   const [activeTab, setActiveTab] = useState('screener');
-  const [filters, setFilters] = useState(
-    PRESET_SCREENS[1].filters
-  );
+  const [filters, setFilters] = useState([]);
   const [sector, setSector] = useState('ALL');
+  const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('MarketCap');
   const [descending, setDescending] = useState(true);
 
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
   const [stocks, setStocks] = useState([]);
-  const [watchlistSymbols, setWatchlistSymbols] = useState(
-    new Set()
-  );
+  const [watchlistSymbols, setWatchlistSymbols] = useState(new Set());
 
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState('');
   const [error, setError] = useState('');
 
-  // Initial data loading
+  const requestIdRef = useRef(0);
+  const syncTimeoutRef = useRef(null);
+
+  const runScreen = useCallback(async (
+    overrideFilters = filters,
+    overrideSector = sector,
+    overrideSearch = search,
+    overrideSort = sortBy,
+    overrideDesc = descending,
+    overridePage = 1
+  ) => {
+    const requestId = ++requestIdRef.current;
+    setLoading(true);
+    setError('');
+
+    try {
+      const response = await authFetch('/api/screener/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filters: overrideFilters,
+          sector: overrideSector,
+          search: overrideSearch,
+          sortBy: overrideSort,
+          descending: overrideDesc,
+          page: overridePage,
+          pageSize: PAGE_SIZE,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(await readError(response, 'Failed to fetch stocks.'));
+      }
+
+      const data = await response.json();
+      if (requestId !== requestIdRef.current) return;
+
+      // Supports either { items, totalCount, page } or a plain array.
+      if (Array.isArray(data)) {
+        setStocks(data);
+        setTotalCount(data.length);
+        setPage(overridePage);
+      } else {
+        setStocks(Array.isArray(data?.items) ? data.items : []);
+        setTotalCount(Number(data?.totalCount) || 0);
+        setPage(Number(data?.page) || overridePage);
+      }
+    } catch (err) {
+      if (requestId === requestIdRef.current) {
+        setError(err.message || 'Unable to run the stock screen.');
+        setStocks([]);
+        setTotalCount(0);
+      }
+    } finally {
+      if (requestId === requestIdRef.current) setLoading(false);
+    }
+  }, [authFetch, filters, sector, search, sortBy, descending]);
+
+  const loadWatchlist = useCallback(async (showInTable = false) => {
+    const response = await authFetch('/api/screener/watchlist');
+    if (!response.ok) {
+      throw new Error(await readError(response, 'Unable to load watchlist.'));
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data)) {
+      throw new Error('The watchlist API returned an unexpected response.');
+    }
+
+    setWatchlistSymbols(new Set(data.map((stock) => stock.symbol)));
+
+    if (showInTable) {
+      setStocks(data);
+      setTotalCount(data.length);
+    }
+
+    return data;
+  }, [authFetch]);
+
   useEffect(() => {
     let cancelled = false;
 
     const initialize = async () => {
-      // Load watchlist
+      setLoading(true);
+      setError('');
+
       try {
-        const response = await authFetch(
-          '/api/screener/watchlist'
-        );
-
-        if (!response.ok) {
-          throw new Error('Failed to load watchlist.');
-        }
-
-        const data = await response.json();
-
-        if (!cancelled && Array.isArray(data)) {
-          setWatchlistSymbols(
-            new Set(data.map((item) => item.symbol))
-          );
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('Watchlist fetch failed:', err);
-        }
-      }
-
-      // Load initial screener results
-      try {
-        if (!cancelled) {
-          setLoading(true);
-        }
-
-        const response = await authFetch('/api/screener/query', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            filters: PRESET_SCREENS[1].filters,
-            sector: 'ALL',
-            sortBy: 'MarketCap',
-            descending: true,
+        const [watchlistResponse, stocksResponse] = await Promise.all([
+          authFetch('/api/screener/watchlist'),
+          authFetch('/api/screener/query', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filters: [],
+              sector: 'ALL',
+              search: '',
+              sortBy: 'MarketCap',
+              descending: true,
+              page: 1,
+              pageSize: PAGE_SIZE,
+            }),
           }),
-        });
+        ]);
 
-        if (!response.ok) {
-          throw new Error('Failed to fetch stocks.');
+        if (!watchlistResponse.ok) {
+          throw new Error(await readError(watchlistResponse, 'Unable to load watchlist.'));
+        }
+        if (!stocksResponse.ok) {
+          throw new Error(await readError(stocksResponse, 'Unable to load stocks.'));
         }
 
-        const data = await response.json();
+        const [watchlistData, stocksData] = await Promise.all([
+          watchlistResponse.json(),
+          stocksResponse.json(),
+        ]);
 
-        if (!cancelled) {
-          setStocks(Array.isArray(data) ? data : []);
+        if (cancelled) return;
+        if (!Array.isArray(watchlistData)) {
+          throw new Error('The watchlist API returned an unexpected response.');
+        }
+
+        setWatchlistSymbols(new Set(watchlistData.map((stock) => stock.symbol)));
+
+        if (Array.isArray(stocksData)) {
+          setStocks(stocksData);
+          setTotalCount(stocksData.length);
+        } else {
+          setStocks(Array.isArray(stocksData?.items) ? stocksData.items : []);
+          setTotalCount(Number(stocksData?.totalCount) || 0);
+          setPage(Number(stocksData?.page) || 1);
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(err.message || 'Unable to load stocks.');
-        }
+        if (!cancelled) setError(err.message || 'Unable to load screener data.');
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        if (!cancelled) setLoading(false);
       }
     };
 
@@ -135,237 +216,270 @@ export default function ScreenerDashboard() {
 
     return () => {
       cancelled = true;
+      requestIdRef.current += 1;
+      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
     };
   }, [authFetch]);
 
-  // Execute stock screening
-  const runScreen = async (
-    overrideFilters = filters,
-    overrideSector = sector,
-    overrideSort = sortBy,
-    overrideDesc = descending
-  ) => {
-    setLoading(true);
+  const triggerNseSync = async () => {
+    setSyncing(true);
+    setSyncMessage('Syncing NSE stocks and Bhavcopy prices...');
     setError('');
 
     try {
-      const response = await authFetch('/api/screener/query', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          filters: overrideFilters,
-          sector: overrideSector,
-          sortBy: overrideSort,
-          descending: overrideDesc,
-        }),
-      });
-
+      const response = await authFetch('/api/screener/sync', { method: 'POST' });
       if (!response.ok) {
-        throw new Error('Failed to fetch stocks.');
+        throw new Error(await readError(response, 'Sync request failed.'));
       }
 
-      const data = await response.json();
+      setSyncMessage('Sync request accepted. Refreshing the stock list in 8 seconds...');
 
-      setStocks(Array.isArray(data) ? data : []);
+      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = setTimeout(async () => {
+        await runScreen(filters, sector, search, sortBy, descending, 1);
+        setSyncMessage('');
+        setSyncing(false);
+      }, 8000);
     } catch (err) {
-      setError(err.message || 'Something went wrong.');
-      setStocks([]);
-    } finally {
-      setLoading(false);
+      setSyncMessage('');
+      setSyncing(false);
+      setError(err.message || 'Unable to reach the stock sync endpoint.');
     }
   };
 
-  // Load watchlist
-  const loadWatchlist = async () => {
-    const response = await authFetch(
-      '/api/screener/watchlist'
-    );
-
-    if (!response.ok) {
-      throw new Error('Failed to load watchlist.');
-    }
-
-    const data = await response.json();
-
-    if (!Array.isArray(data)) {
-      throw new Error('Invalid watchlist response.');
-    }
-
-    setStocks(data);
-
-    setWatchlistSymbols(
-      new Set(data.map((item) => item.symbol))
-    );
-  };
-
-  // Switch tabs
   const handleTabChange = async (tab) => {
     setActiveTab(tab);
     setError('');
 
     if (tab === 'watchlist') {
+      const requestId = ++requestIdRef.current;
       setLoading(true);
-
       try {
-        await loadWatchlist();
+        await loadWatchlist(true);
       } catch (err) {
         setError(err.message || 'Failed to load watchlist.');
       } finally {
-        setLoading(false);
+        if (requestId === requestIdRef.current) setLoading(false);
       }
     } else {
-      runScreen();
+      await runScreen(filters, sector, search, sortBy, descending, 1);
     }
   };
 
-  // Add or remove stock from watchlist
   const toggleWatchlist = async (symbol) => {
+    const isSaved = watchlistSymbols.has(symbol);
+    setError('');
+
     try {
-      const isSaved = watchlistSymbols.has(symbol);
-
-      const method = isSaved ? 'DELETE' : 'POST';
-
       const response = await authFetch(
         `/api/screener/watchlist/${encodeURIComponent(symbol)}`,
-        { method }
+        { method: isSaved ? 'DELETE' : 'POST' }
       );
 
       if (!response.ok) {
-        throw new Error('Failed to update watchlist.');
+        throw new Error(await readError(response, 'Failed to update watchlist.'));
       }
 
-      setWatchlistSymbols((prev) => {
-        const updated = new Set(prev);
-
-        if (isSaved) {
-          updated.delete(symbol);
-        } else {
-          updated.add(symbol);
-        }
-
+      setWatchlistSymbols((previous) => {
+        const updated = new Set(previous);
+        if (isSaved) updated.delete(symbol);
+        else updated.add(symbol);
         return updated;
       });
 
       if (isSaved && activeTab === 'watchlist') {
-        setStocks((prev) =>
-          prev.filter((stock) => stock.symbol !== symbol)
-        );
+        setStocks((previous) => previous.filter((stock) => stock.symbol !== symbol));
+        setTotalCount((previous) => Math.max(0, previous - 1));
       }
     } catch (err) {
       setError(err.message || 'Watchlist update failed.');
     }
   };
 
-  // Add filter condition
   const addFilterRow = () => {
-    setFilters((prev) => [
-      ...prev,
-      {
-        field: 'StockPE',
-        operator: '<',
-        value: 30,
-      },
+    setFilters((previous) => [
+      ...previous,
+      { field: 'StockPE', operator: '<', value: 30 },
     ]);
   };
 
-  // Update filter condition
   const updateFilterRow = (index, key, value) => {
-    setFilters((prev) =>
-      prev.map((rule, i) =>
-        i === index
-          ? {
-              ...rule,
-              [key]:
-                key === 'value'
-                  ? value === ''
-                    ? ''
-                    : Number(value)
-                  : value,
-            }
-          : rule
-      )
-    );
-  };
-
-  // Remove filter condition
-  const removeFilterRow = (index) => {
-    setFilters((prev) =>
-      prev.filter((_, i) => i !== index)
-    );
-  };
-
-  // Apply predefined filters
-  const applyPreset = (preset) => {
-    const newFilters = preset.filters.map((filter) => ({
-      ...filter,
+    setFilters((previous) => previous.map((rule, currentIndex) => {
+      if (currentIndex !== index) return rule;
+      return {
+        ...rule,
+        [key]: key === 'value' ? (value === '' ? '' : Number(value)) : value,
+      };
     }));
-
-    setFilters(newFilters);
-
-    runScreen(
-      newFilters,
-      sector,
-      sortBy,
-      descending
-    );
   };
 
-  // Sort table
+  const removeFilterRow = (index) => {
+    setFilters((previous) => previous.filter((_, i) => i !== index));
+  };
+
+  const applyPreset = (preset) => {
+    const nextFilters = preset.filters.map((filter) => ({ ...filter }));
+    setFilters(nextFilters);
+    setPage(1);
+    runScreen(nextFilters, sector, search, sortBy, descending, 1);
+  };
+
+  const handleSectorChange = (nextSector) => {
+    setSector(nextSector);
+    setPage(1);
+    runScreen(filters, nextSector, search, sortBy, descending, 1);
+  };
+
+  const handleSearchSubmit = (event) => {
+    event.preventDefault();
+    setPage(1);
+    runScreen(filters, sector, search, sortBy, descending, 1);
+  };
+
+  const handleClearSearch = () => {
+    setSearch('');
+    setPage(1);
+    runScreen(filters, sector, '', sortBy, descending, 1);
+  };
+
   const handleSort = (column) => {
-    const nextDesc =
-      sortBy === column ? !descending : true;
-
+    const nextDescending = sortBy === column ? !descending : true;
     setSortBy(column);
-    setDescending(nextDesc);
+    setDescending(nextDescending);
 
-    runScreen(
-      filters,
-      sector,
-      column,
-      nextDesc
-    );
+    if (activeTab === 'screener') {
+      runScreen(filters, sector, search, column, nextDescending, 1);
+      return;
+    }
+
+    const keyMap = {
+      Symbol: 'symbol',
+      CurrentPrice: 'currentPrice',
+      MarketCap: 'marketCap',
+      StockPE: 'stockPE',
+      ROE: 'roe',
+      ROCE: 'roce',
+      DebtToEquity: 'debtToEquity',
+      DividendYield: 'dividendYield',
+    };
+    const key = keyMap[column] || column;
+
+    setStocks((previous) => [...previous].sort((a, b) => {
+      const left = a[key];
+      const right = b[key];
+
+      if (column === 'Symbol') {
+        const result = String(left ?? '').localeCompare(String(right ?? ''));
+        return nextDescending ? -result : result;
+      }
+
+      const difference = (Number(right) || 0) - (Number(left) || 0);
+      return nextDescending ? difference : -difference;
+    }));
+  };
+
+  const renderSortIndicator = (column) => {
+    if (sortBy !== column) return '';
+    return descending ? ' ▼' : ' ▲';
+  };
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+
+  const changePage = (nextPage) => {
+    if (nextPage < 1 || nextPage > totalPages || loading) return;
+    setPage(nextPage);
+    runScreen(filters, sector, search, sortBy, descending, nextPage);
   };
 
   return (
     <div className="screener-wrapper">
+      <div
+        className="tabs-bar"
+        style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+      >
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={activeTab === 'screener' ? 'tab active' : 'tab'}
+            onClick={() => handleTabChange('screener')}
+          >
+            All NSE Stocks ({totalCount.toLocaleString('en-IN')})
+          </button>
+          <button
+            type="button"
+            className={activeTab === 'watchlist' ? 'tab active' : 'tab'}
+            onClick={() => handleTabChange('watchlist')}
+          >
+            My Watchlist ({watchlistSymbols.size})
+          </button>
+        </div>
 
-      {/* Tabs */}
-      <div className="tabs-bar">
         <button
           type="button"
-          className={
-            activeTab === 'screener'
-              ? 'tab active'
-              : 'tab'
-          }
-          onClick={() => handleTabChange('screener')}
+          onClick={triggerNseSync}
+          className="secondary-btn"
+          disabled={syncing}
         >
-          Stock Screener
-        </button>
-
-        <button
-          type="button"
-          className={
-            activeTab === 'watchlist'
-              ? 'tab active'
-              : 'tab'
-          }
-          onClick={() => handleTabChange('watchlist')}
-        >
-          My Watchlist ({watchlistSymbols.size})
+          {syncing ? 'Syncing...' : '↻ Sync NSE Stocks'}
         </button>
       </div>
 
-      {/* Screener Panel */}
+      {syncMessage && (
+        <div
+          role="status"
+          style={{
+            background: '#dbeafe',
+            color: '#1e40af',
+            padding: '0.6rem',
+            borderRadius: '4px',
+            marginBottom: '1rem',
+          }}
+        >
+          {syncMessage}
+        </div>
+      )}
+
       {activeTab === 'screener' && (
         <div className="query-panel">
+          <form
+            onSubmit={handleSearchSubmit}
+            style={{
+              display: 'flex',
+              gap: '0.5rem',
+              marginBottom: '1rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <input
+              type="text"
+              placeholder="Search by symbol or company name (e.g., RELIANCE, Tata, HDFC)..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              style={{
+                flex: 1,
+                minWidth: '220px',
+                padding: '0.55rem',
+                border: '1px solid #cbd5e1',
+                borderRadius: '4px',
+              }}
+            />
+            <button type="submit" className="primary-btn" disabled={loading}>
+              Search
+            </button>
+            {search && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={handleClearSearch}
+                disabled={loading}
+              >
+                Clear
+              </button>
+            )}
+          </form>
 
-          {/* Presets */}
           <div className="presets-row">
-            <span>Presets: </span>
-
+            <span>Quick Screens:</span>
             {PRESET_SCREENS.map((preset) => (
               <button
                 key={preset.name}
@@ -378,60 +492,43 @@ export default function ScreenerDashboard() {
             ))}
           </div>
 
-          {/* Filter Conditions */}
           <div className="filter-rows">
-
-            {/* Sector Filter */}
             <div className="filter-row">
-              <label>Sector:</label>
-
+              <label htmlFor="sector-select">Sector:</label>
               <select
+                id="sector-select"
                 value={sector}
-                onChange={(e) => setSector(e.target.value)}
+                onChange={(event) => handleSectorChange(event.target.value)}
               >
-                <option value="ALL">All Sectors</option>
-                <option value="IT">IT</option>
-                <option value="Banking">Banking</option>
-                <option value="Energy">Energy</option>
-                <option value="FMCG">FMCG</option>
-                <option value="Pharma">Pharma</option>
-                <option value="Automobile">Automobile</option>
-                <option value="Mining">Mining</option>
+                {SECTORS.map((item) => (
+                  <option key={item} value={item}>
+                    {item === 'ALL' ? 'All Sectors' : item}
+                  </option>
+                ))}
               </select>
             </div>
 
-            {/* Dynamic Filters */}
-            {filters.map((rule, idx) => (
-              <div className="filter-row" key={idx}>
-
+            {filters.map((rule, index) => (
+              <div className="filter-row" key={index}>
                 <select
+                  aria-label={`Filter ${index + 1} metric`}
                   value={rule.field}
-                  onChange={(e) =>
-                    updateFilterRow(
-                      idx,
-                      'field',
-                      e.target.value
-                    )
+                  onChange={(event) =>
+                    updateFilterRow(index, 'field', event.target.value)
                   }
                 >
                   {METRIC_OPTIONS.map((metric) => (
-                    <option
-                      key={metric.value}
-                      value={metric.value}
-                    >
+                    <option key={metric.value} value={metric.value}>
                       {metric.label}
                     </option>
                   ))}
                 </select>
 
                 <select
+                  aria-label={`Filter ${index + 1} operator`}
                   value={rule.operator}
-                  onChange={(e) =>
-                    updateFilterRow(
-                      idx,
-                      'operator',
-                      e.target.value
-                    )
+                  onChange={(event) =>
+                    updateFilterRow(index, 'operator', event.target.value)
                   }
                 >
                   <option value=">">&gt;</option>
@@ -444,21 +541,19 @@ export default function ScreenerDashboard() {
                 <input
                   type="number"
                   step="any"
+                  aria-label={`Filter ${index + 1} value`}
                   value={rule.value}
-                  onChange={(e) =>
-                    updateFilterRow(
-                      idx,
-                      'value',
-                      e.target.value
-                    )
+                  onChange={(event) =>
+                    updateFilterRow(index, 'value', event.target.value)
                   }
                 />
 
                 <button
                   type="button"
                   className="remove-btn"
-                  onClick={() => removeFilterRow(idx)}
-                  aria-label="Remove filter"
+                  title="Remove condition"
+                  aria-label="Remove condition"
+                  onClick={() => removeFilterRow(index)}
                 >
                   ✕
                 </button>
@@ -466,94 +561,58 @@ export default function ScreenerDashboard() {
             ))}
           </div>
 
-          {/* Query Actions */}
           <div className="query-actions">
-            <button
-              type="button"
-              onClick={addFilterRow}
-              className="secondary-btn"
-            >
+            <button type="button" onClick={addFilterRow} className="secondary-btn">
               + Add Condition
             </button>
-
             <button
               type="button"
-              onClick={() => runScreen()}
+              onClick={() => runScreen(filters, sector, search, sortBy, descending, 1)}
               disabled={loading}
               className="primary-btn"
             >
-              {loading ? 'Running...' : 'Run Query'}
+              {loading ? 'Running Query...' : 'Run Query'}
             </button>
           </div>
         </div>
       )}
 
-      {/* Error Message */}
       {error && (
         <div className="error-banner" role="alert">
           {error}
         </div>
       )}
 
-      {/* Results Table */}
       <div className="table-responsive">
         <table className="results-table">
-
           <thead>
             <tr>
-              <th>Symbol</th>
+              <th className="sortable" onClick={() => handleSort('Symbol')}>
+                Symbol{renderSortIndicator('Symbol')}
+              </th>
               <th>Company</th>
               <th>Sector</th>
-
-              <th
-                onClick={() => handleSort('CurrentPrice')}
-                className="sortable"
-              >
-                CMP (₹)
+              <th className="sortable" onClick={() => handleSort('CurrentPrice')}>
+                CMP (₹){renderSortIndicator('CurrentPrice')}
               </th>
-
-              <th
-                onClick={() => handleSort('MarketCap')}
-                className="sortable"
-              >
-                Mar Cap (Cr)
+              <th className="sortable" onClick={() => handleSort('MarketCap')}>
+                Mar Cap (Cr){renderSortIndicator('MarketCap')}
               </th>
-
-              <th
-                onClick={() => handleSort('StockPE')}
-                className="sortable"
-              >
-                P/E
+              <th className="sortable" onClick={() => handleSort('StockPE')}>
+                P/E{renderSortIndicator('StockPE')}
               </th>
-
-              <th
-                onClick={() => handleSort('ROE')}
-                className="sortable"
-              >
-                ROE (%)
+              <th className="sortable" onClick={() => handleSort('ROE')}>
+                ROE (%){renderSortIndicator('ROE')}
               </th>
-
-              <th
-                onClick={() => handleSort('ROCE')}
-                className="sortable"
-              >
-                ROCE (%)
+              <th className="sortable" onClick={() => handleSort('ROCE')}>
+                ROCE (%){renderSortIndicator('ROCE')}
               </th>
-
-              <th
-                onClick={() => handleSort('DebtToEquity')}
-                className="sortable"
-              >
-                Debt/Eq
+              <th className="sortable" onClick={() => handleSort('DebtToEquity')}>
+                Debt/Eq{renderSortIndicator('DebtToEquity')}
               </th>
-
-              <th
-                onClick={() => handleSort('DividendYield')}
-                className="sortable"
-              >
-                Div Yld (%)
+              <th className="sortable" onClick={() => handleSort('DividendYield')}>
+                Div Yld (%){renderSortIndicator('DividendYield')}
               </th>
-
               <th>Watch</th>
             </tr>
           </thead>
@@ -561,93 +620,93 @@ export default function ScreenerDashboard() {
           <tbody>
             {loading ? (
               <tr>
-                <td
-                  colSpan={11}
-                  style={{
-                    textAlign: 'center',
-                    padding: '1.5rem',
-                  }}
-                >
+                <td colSpan={11} style={{ textAlign: 'center', padding: '1.5rem' }}>
                   Loading stocks...
                 </td>
               </tr>
             ) : stocks.length === 0 ? (
               <tr>
-                <td
-                  colSpan={11}
-                  style={{
-                    textAlign: 'center',
-                    padding: '1.5rem',
-                  }}
-                >
+                <td colSpan={11} style={{ textAlign: 'center', padding: '1.5rem' }}>
                   No stocks match your criteria.
                 </td>
               </tr>
             ) : (
               stocks.map((stock) => (
                 <tr key={stock.symbol}>
-
-                  <td>
-                    <strong>{stock.symbol}</strong>
-                  </td>
-
+                  <td><strong>{stock.symbol}</strong></td>
                   <td>{stock.companyName || '—'}</td>
-
                   <td>{stock.sector || '—'}</td>
-
+                  <td>₹{formatNumber(stock.currentPrice)}</td>
+                  <td>{Number(stock.marketCap) > 0 ? formatNumber(stock.marketCap) : '—'}</td>
+                  <td>{Number(stock.stockPE) > 0 ? formatNumber(stock.stockPE) : '—'}</td>
+                  <td>{Number(stock.roe) !== 0 ? `${formatNumber(stock.roe)}%` : '—'}</td>
+                  <td>{Number(stock.roce) !== 0 ? `${formatNumber(stock.roce)}%` : '—'}</td>
+                  <td>{formatNumber(stock.debtToEquity)}</td>
                   <td>
-                    ₹{formatNumber(stock.currentPrice)}
+                    {Number(stock.dividendYield) > 0
+                      ? `${formatNumber(stock.dividendYield)}%`
+                      : '—'}
                   </td>
-
-                  <td>
-                    {formatNumber(stock.marketCap)}
-                  </td>
-
-                  <td>{formatNumber(stock.stockPE)}</td>
-
-                  <td>
-                    {formatNumber(stock.roe)}%
-                  </td>
-
-                  <td>
-                    {formatNumber(stock.roce)}%
-                  </td>
-
-                  <td>
-                    {formatNumber(stock.debtToEquity)}
-                  </td>
-
-                  <td>
-                    {formatNumber(stock.dividendYield)}%
-                  </td>
-
                   <td>
                     <button
                       type="button"
                       className="watch-btn"
-                      onClick={() =>
-                        toggleWatchlist(stock.symbol)
-                      }
+                      onClick={() => toggleWatchlist(stock.symbol)}
                       aria-label={
                         watchlistSymbols.has(stock.symbol)
                           ? 'Remove from watchlist'
                           : 'Add to watchlist'
                       }
                     >
-                      {watchlistSymbols.has(stock.symbol)
-                        ? '★'
-                        : '☆'}
+                      {watchlistSymbols.has(stock.symbol) ? '★' : '☆'}
                     </button>
                   </td>
-
                 </tr>
               ))
             )}
           </tbody>
-
         </table>
       </div>
 
+      {activeTab === 'screener' && totalCount > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            flexWrap: 'wrap',
+            marginTop: '1rem',
+            padding: '0.75rem 1rem',
+            background: 'white',
+            borderRadius: '8px',
+          }}
+        >
+          <span>
+            Showing page {page} of {totalPages} (
+            {totalCount.toLocaleString('en-IN')} stocks)
+          </span>
+
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className="secondary-btn"
+              disabled={page <= 1 || loading}
+              onClick={() => changePage(page - 1)}
+            >
+              ← Previous
+            </button>
+            <button
+              type="button"
+              className="secondary-btn"
+              disabled={page >= totalPages || loading}
+              onClick={() => changePage(page + 1)}
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
