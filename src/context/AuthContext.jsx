@@ -3,7 +3,7 @@ import { createContext, useContext, useState, useEffect, useRef } from 'react';
 const AuthContext = createContext(null);
 
 const API_BASE_URL = import.meta.env.PROD
-  ? 'https://onrender.com'
+  ? 'https://crud-rest-api-ou0z.onrender.com'
   : '';
 
 export function AuthProvider({ children }) {
