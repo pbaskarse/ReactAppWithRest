@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import ScreenerDashboard from './components/ScreenerDashboard';
 import './App.css';
 
 function LoginForm() {
@@ -9,10 +10,8 @@ function LoginForm() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // 1. Create a ref for the username <input> DOM element
   const usernameInputRef = useRef(null);
 
-  // 2. Focus the username input automatically when LoginForm renders
   useEffect(() => {
     usernameInputRef.current?.focus();
   }, []);
@@ -23,7 +22,7 @@ function LoginForm() {
 
     if (!username || !password) {
       setError('Please enter both username and password.');
-      usernameInputRef.current?.focus(); // Move cursor back to input
+      usernameInputRef.current?.focus();
       return;
     }
 
@@ -37,7 +36,7 @@ function LoginForm() {
       await login(username, password);
     } catch (err) {
       setError(err.message || 'Unable to connect to the server.');
-      usernameInputRef.current?.focus(); // Re-focus on failed login
+      usernameInputRef.current?.focus();
     } finally {
       setLoading(false);
     }
@@ -46,11 +45,10 @@ function LoginForm() {
   return (
     <div className="login-container">
       <form className="login-card" onSubmit={handleSubmit}>
-        <h2>Sign In</h2>
-        {/* Displays once hasFetchedProfile has run and finished */}
+        <h2>IndiaScreener Sign In</h2>
         {sessionChecked && (
           <p style={{ fontSize: '0.85rem', color: '#666' }}>
-            No active session found. Please log in.
+            Please log in to access the screener.
           </p>
         )}
 
@@ -62,7 +60,7 @@ function LoginForm() {
             ref={usernameInputRef}
             id="username"
             type="text"
-            placeholder="username"
+            placeholder="admin"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             disabled={loading}
@@ -74,7 +72,7 @@ function LoginForm() {
           <input
             id="password"
             type="password"
-            placeholder="password"
+            placeholder="Password123!"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={loading}
@@ -89,18 +87,24 @@ function LoginForm() {
   );
 }
 
-function ProfileView() {
+function AuthenticatedApp() {
   const { userData, logout } = useAuth();
 
   return (
-    <div className="login-container">
-      <div className="login-card">
-        {/* Matches C# `Name = name` returned by /api/auth/profile */}
-        <h2>Hello Mr., {userData.name}!</h2>
-        <p><strong>User ID:</strong> {userData.id}</p>
-        <p><strong>Role:</strong> {userData.role}</p>
-        <button onClick={logout}>Log Out</button>
-      </div>
+    <div className="app-shell">
+      <header className="navbar">
+        <div className="brand">
+          <strong>IndiaScreener</strong> <span className="badge">NSE / BSE</span>
+        </div>
+        <div className="user-actions">
+          <span>{userData.name} ({userData.role})</span>
+          <button onClick={logout} className="logout-btn">Log Out</button>
+        </div>
+      </header>
+
+      <main className="main-workspace">
+        <ScreenerDashboard />
+      </main>
     </div>
   );
 }
@@ -118,7 +122,7 @@ function MainContent() {
     );
   }
 
-  return userData ? <ProfileView /> : <LoginForm />;
+  return userData ? <AuthenticatedApp /> : <LoginForm />;
 }
 
 export default function App() {
