@@ -12,11 +12,12 @@ export function AuthProvider({ children }) {
   const [sessionChecked, setSessionChecked] = useState(false);
   const hasFetchedProfile = useRef(false);
 
-  const fetchProfile = async () => {
+  const fetchProfile = async (signal) => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/auth/profile`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
 
       if (response.ok) {
@@ -25,7 +26,8 @@ export function AuthProvider({ children }) {
       } else {
         setUserData(null);
       }
-    } catch {
+    } catch(err) {
+       if (err.name === 'AbortError') throw err;
       setUserData(null);
     } finally {
       setCheckingAuth(false);
@@ -36,24 +38,38 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (hasFetchedProfile.current) return;
     hasFetchedProfile.current = true;
-    fetchProfile();
+
+    const controller = new AbortController();
+
+    fetchProfile(controller.signal).catch((err) => {
+      if (err.name !== 'AbortError') {
+        console.error('Initial profile check failed:', err);
+      }
+    });
+
+    return () => controller.abort();
   }, []);
 
-  const login = async (username, password) => {
+
+  const login = async (username, password,signal) => {
     const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ username, password }),
+      signal,
     });
 
+    if (response.status === 504) {
+      throw new Error('Server timed out. Please try again.');
+    }
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
       throw new Error(data.message || 'Username or password is invalid.');
     }
 
-    await fetchProfile();
+    await fetchProfile(signal);
   };
 
   const logout = async () => {

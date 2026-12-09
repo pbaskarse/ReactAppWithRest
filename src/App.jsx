@@ -11,9 +11,15 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
 
   const usernameInputRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
   useEffect(() => {
+
     usernameInputRef.current?.focus();
+    // Cancel any active login request if LoginForm unmounts
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, []);
 
   const handleSubmit = async (e) => {
@@ -30,18 +36,29 @@ function LoginForm() {
       setError('Password must be at least 6 characters.');
       return;
     }
+    // Create a fresh AbortController for this login attempt
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     setLoading(true);
     try {
-      await login(username, password);
+      await login(username, password, controller.signal);
     } catch (err) {
-      setError(err.message || 'Unable to connect to the server.');
-      usernameInputRef.current?.focus();
+      if (err.name === 'AbortError') {
+        setError('Login request was canceled.');
+      } else {
+        setError(err.message || 'Unable to connect to the server.');
+      }
+      // Wait for React to re-enable the input before focusing
+      setTimeout(() => usernameInputRef.current?.focus(), 0);
     } finally {
       setLoading(false);
+      abortControllerRef.current = null;
     }
   };
-
+  const handleCancel = () => {
+    abortControllerRef.current?.abort();
+  };
   return (
     <div className="login-container">
       <form className="login-card" onSubmit={handleSubmit}>
@@ -78,12 +95,22 @@ function LoginForm() {
             disabled={loading}
           />
         </div>
-
-        <button type="submit" disabled={loading}>
-          {loading ? 'Signing in...' : 'Log In'}
-        </button>
-      </form>
-    </div>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <button type="submit" disabled={loading}>
+            {loading ? 'Signing in...' : 'Log In'}
+          </button>
+          {loading && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              style={{ backgroundColor: '#dc3545', color: '#fff' }}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      </form >
+    </div >
   );
 }
 
