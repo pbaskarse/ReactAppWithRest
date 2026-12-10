@@ -221,9 +221,9 @@ export default function ScreenerDashboard() {
     };
   }, [authFetch]);
 
-  const triggerNseSync = async () => {
+const triggerNseSync = async () => {
     setSyncing(true);
-    setSyncMessage('Syncing NSE stocks and Bhavcopy prices...');
+    setSyncMessage('Syncing NSE stocks and prices (this can take ~30–45s)...');
     setError('');
 
     try {
@@ -232,21 +232,32 @@ export default function ScreenerDashboard() {
         throw new Error(await readError(response, 'Sync request failed.'));
       }
 
-      setSyncMessage('Sync request accepted. Refreshing the stock list in 8 seconds...');
-
-      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
-      syncTimeoutRef.current = setTimeout(async () => {
+      const pollDelaysMs = [8000, 12000, 15000];
+      const runPollStep = async (stepIndex) => {
         await runScreen(filters, sector, search, sortBy, descending, 1);
-        setSyncMessage('');
-        setSyncing(false);
-      }, 8000);
+
+        if (stepIndex + 1 < pollDelaysMs.length) {
+          setSyncMessage(
+            `Sync running in background... checked batch ${stepIndex + 1}/${pollDelaysMs.length}.`
+          );
+          syncTimeoutRef.current = setTimeout(
+            () => runPollStep(stepIndex + 1),
+            pollDelaysMs[stepIndex + 1]
+          );
+        } else {
+          setSyncMessage('');
+          setSyncing(false);
+        }
+      };
+
+      syncTimeoutRef.current = setTimeout(() => runPollStep(0), pollDelaysMs[0]);
     } catch (err) {
       setSyncMessage('');
       setSyncing(false);
       setError(err.message || 'Unable to reach the stock sync endpoint.');
     }
   };
-
+    
   const handleTabChange = async (tab) => {
     setActiveTab(tab);
     setError('');
