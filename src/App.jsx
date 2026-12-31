@@ -99,7 +99,7 @@ function AuthForm() {
             ref={usernameInputRef}
             id="username"
             type="text"
-            placeholder="admin"
+            placeholder="Username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             disabled={loading}
@@ -125,7 +125,7 @@ function AuthForm() {
           <input
             id="password"
             type="password"
-            placeholder="Password123!"
+            placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={loading}
@@ -138,7 +138,7 @@ function AuthForm() {
             <input
               id="confirmPassword"
               type="password"
-              placeholder="Password123!"
+              placeholder="Retype Password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               disabled={loading}
