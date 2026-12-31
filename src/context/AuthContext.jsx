@@ -26,8 +26,8 @@ export function AuthProvider({ children }) {
       } else {
         setUserData(null);
       }
-    } catch(err) {
-       if (err.name === 'AbortError') throw err;
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
       setUserData(null);
     } finally {
       setCheckingAuth(false);
@@ -50,8 +50,7 @@ export function AuthProvider({ children }) {
     return () => controller.abort();
   }, []);
 
-
-  const login = async (username, password,signal) => {
+  const login = async (username, password, signal) => {
     const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -69,6 +68,28 @@ export function AuthProvider({ children }) {
       throw new Error(data.message || 'Username or password is invalid.');
     }
 
+    await fetchProfile(signal);
+  };
+
+  const signup = async (username, fullName, password, signal) => {
+    const response = await fetch(`${API_BASE_URL}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ username, fullName, password }),
+      signal,
+    });
+
+    if (response.status === 504) {
+      throw new Error('Server timed out. Please try again.');
+    }
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(data.message || 'Could not create account.');
+    }
+
+    // Backend sets auth_token cookie on 201 Created, so fetch profile directly
     await fetchProfile(signal);
   };
 
@@ -96,7 +117,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ userData, checkingAuth, sessionChecked, login, logout, authFetch }}
+      value={{ userData, checkingAuth, sessionChecked, login, signup, logout, authFetch }}
     >
       {children}
     </AuthContext.Provider>

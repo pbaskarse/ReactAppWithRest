@@ -3,10 +3,13 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import ScreenerDashboard from './components/ScreenerDashboard';
 import './App.css';
 
-function LoginForm() {
-  const { login, sessionChecked } = useAuth();
+function AuthForm() {
+  const { login, signup, sessionChecked } = useAuth();
+  const [isSignUp, setIsSignUp] = useState(false);
   const [username, setUsername] = useState('');
+  const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -14,19 +17,18 @@ function LoginForm() {
   const abortControllerRef = useRef(null);
 
   useEffect(() => {
-
     usernameInputRef.current?.focus();
-    // Cancel any active login request if LoginForm unmounts
+    // Cancel any active auth request if AuthForm unmounts
     return () => {
       abortControllerRef.current?.abort();
     };
-  }, []);
+  }, [isSignUp]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (!username || !password) {
+    if (!username.trim() || !password) {
       setError('Please enter both username and password.');
       usernameInputRef.current?.focus();
       return;
@@ -36,16 +38,26 @@ function LoginForm() {
       setError('Password must be at least 6 characters.');
       return;
     }
-    // Create a fresh AbortController for this login attempt
+
+    if (isSignUp && password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    // Create a fresh AbortController for this request
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     setLoading(true);
     try {
-      await login(username, password, controller.signal);
+      if (isSignUp) {
+        await signup(username.trim(), fullName.trim(), password, controller.signal);
+      } else {
+        await login(username.trim(), password, controller.signal);
+      }
     } catch (err) {
       if (err.name === 'AbortError') {
-        setError('Login request was canceled.');
+        setError(isSignUp ? 'Sign up request was canceled.' : 'Login request was canceled.');
       } else {
         setError(err.message || 'Unable to connect to the server.');
       }
@@ -56,16 +68,26 @@ function LoginForm() {
       abortControllerRef.current = null;
     }
   };
+
   const handleCancel = () => {
     abortControllerRef.current?.abort();
   };
+
+  const toggleMode = () => {
+    setIsSignUp((prev) => !prev);
+    setError('');
+    setConfirmPassword('');
+  };
+
   return (
     <div className="login-container">
       <form className="login-card" onSubmit={handleSubmit}>
-        <h2>IndiaScreener Sign In</h2>
+        <h2>{isSignUp ? 'IndiaScreener Sign Up' : 'IndiaScreener Sign In'}</h2>
         {sessionChecked && (
           <p style={{ fontSize: '0.85rem', color: '#666' }}>
-            Please log in to access the screener.
+            {isSignUp
+              ? 'Create an account to access the screener.'
+              : 'Please log in to access the screener.'}
           </p>
         )}
 
@@ -84,6 +106,20 @@ function LoginForm() {
           />
         </div>
 
+        {isSignUp && (
+          <div className="form-group">
+            <label htmlFor="fullName">Full Name</label>
+            <input
+              id="fullName"
+              type="text"
+              placeholder="Baskar"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              disabled={loading}
+            />
+          </div>
+        )}
+
         <div className="form-group">
           <label htmlFor="password">Password</label>
           <input
@@ -95,9 +131,30 @@ function LoginForm() {
             disabled={loading}
           />
         </div>
+
+        {isSignUp && (
+          <div className="form-group">
+            <label htmlFor="confirmPassword">Confirm Password</label>
+            <input
+              id="confirmPassword"
+              type="password"
+              placeholder="Password123!"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              disabled={loading}
+            />
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: '10px' }}>
           <button type="submit" disabled={loading}>
-            {loading ? 'Signing in...' : 'Log In'}
+            {loading
+              ? isSignUp
+                ? 'Creating account...'
+                : 'Signing in...'
+              : isSignUp
+                ? 'Sign Up'
+                : 'Log In'}
           </button>
           {loading && (
             <button
@@ -109,8 +166,30 @@ function LoginForm() {
             </button>
           )}
         </div>
-      </form >
-    </div >
+
+        <p style={{ marginTop: '14px', fontSize: '0.85rem', color: '#555' }}>
+          {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
+          <button
+            type="button"
+            className="toggle-link-btn"
+            onClick={toggleMode}
+            disabled={loading}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#1d5bbf',
+              fontWeight: 600,
+              cursor: 'pointer',
+              padding: 0,
+              width: 'auto',
+              textDecoration: 'underline',
+            }}
+          >
+            {isSignUp ? 'Log In' : 'Sign Up'}
+          </button>
+        </p>
+      </form>
+    </div>
   );
 }
 
@@ -149,7 +228,7 @@ function MainContent() {
     );
   }
 
-  return userData ? <AuthenticatedApp /> : <LoginForm />;
+  return userData ? <AuthenticatedApp /> : <AuthForm />;
 }
 
 export default function App() {
